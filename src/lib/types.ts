@@ -29,7 +29,8 @@ export type Me = {
   veto_option_id: string | null
   /** 후보 id → 내가 준 표 수 */
   votes: Record<string, number>
-  respin_agreed: boolean
+  /** 재도전 투표에서 내가 고른 것. 아직 안 골랐으면 null */
+  respin_choice: 'agree' | 'decline' | null
 }
 
 export type RoomState = {
@@ -41,11 +42,14 @@ export type RoomState = {
     version: number
     spin_round: number
     respin_used: boolean
+    /** 절반 이상이 "재도전 안 함"을 골라 결과가 확정됨 */
+    respin_closed: boolean
   }
   spin: Spin | null
   participants: Participant[]
   options: MenuOption[]
-  respin: { agreed: number; needed: number }
+  /** needed: 재도전에 필요한 동의 수(과반) / decline_needed: 확정에 필요한 "안 함" 수(절반 이상) */
+  respin: { agreed: number; declined: number; needed: number; decline_needed: number }
   /** 이 방의 참가자가 아니면 null */
   me: Me | null
 }

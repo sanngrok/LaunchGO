@@ -27,6 +27,8 @@ create table if not exists public.rooms (
   spin_offset       double precision,   -- 당첨 칸 안에서 멈추는 위치 (0~1)
   spin_segments     jsonb,              -- 돌린 순간의 칸 구성 [{id,name,weight}]
   respin_used       boolean not null default false,
+  -- 절반 이상이 "재도전 안 함"을 골라 결과가 확정됐는지
+  respin_closed     boolean not null default false,
   created_at        timestamptz not null default now()
 );
 
@@ -76,8 +78,13 @@ create table if not exists public.votes (
 
 create table if not exists public.respin_votes (
   participant_id uuid primary key references public.participants (id) on delete cascade,
-  room_code      text not null references public.rooms (code) on delete cascade
+  room_code      text not null references public.rooms (code) on delete cascade,
+  agree          boolean not null default true   -- true: 재도전하자 / false: 재도전 안 함
 );
+
+-- 이미 만들어 둔 DB 에 나중에 추가된 열 (다시 실행해도 안전)
+alter table public.rooms add column if not exists respin_closed boolean not null default false;
+alter table public.respin_votes add column if not exists agree boolean not null default true;
 
 create index if not exists participants_room_idx on public.participants (room_code);
 create index if not exists options_room_idx on public.options (room_code);
@@ -187,7 +194,8 @@ begin
       'votes', coalesce((
         select jsonb_object_agg(option_id, count) from votes where participant_id = p_pid
       ), '{}'::jsonb),
-      'respin_agreed', exists (select 1 from respin_votes where participant_id = p_pid)
+      -- 'agree' / 'decline' / null(아직 안 고름)
+      'respin_choice', (select case when agree then 'agree' else 'decline' end from respin_votes where participant_id = p_pid)
     );
   end if;
 
@@ -199,7 +207,8 @@ begin
       'host_id', r.host_id,
       'version', r.version,
       'spin_round', r.spin_round,
-      'respin_used', r.respin_used
+      'respin_used', r.respin_used,
+      'respin_closed', r.respin_closed
     ),
     'spin', case when r.spin_winner_index is null then null else jsonb_build_object(
       'round', r.spin_round,
@@ -222,9 +231,12 @@ begin
       from options o where o.room_code = p_code
     ), '[]'::jsonb),
     'respin', jsonb_build_object(
-      'agreed', (select count(*) from respin_votes where room_code = p_code),
-      -- 과반: 참가자 수의 절반을 넘는 가장 작은 수
-      'needed', v_participant_count / 2 + 1
+      'agreed', (select count(*) from respin_votes where room_code = p_code and agree),
+      'declined', (select count(*) from respin_votes where room_code = p_code and not agree),
+      -- 재도전에 필요한 수(과반): 참가자 수의 절반을 넘는 가장 작은 수
+      'needed', v_participant_count / 2 + 1,
+      -- 확정에 필요한 수(절반 이상): 이만큼 "안 함"이면 과반 동의가 불가능해집니다
+      'decline_needed', (v_participant_count + 1) / 2
     ),
     'me', v_me
   );
@@ -516,15 +528,19 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
--- 재도전: 과반이 동의하면 딱 한 번, 결과를 지우고 다시 돌릴 수 있게 됩니다
+-- 재도전 투표: "재도전하자"(p_agree = true) 또는 "재도전 안 함"(false) 중 하나를 고릅니다.
+--   * 결론이 나기 전까지는 선택을 바꿀 수 있습니다.
+--   * 과반이 동의하면 딱 한 번, 결과를 지우고 다시 돌릴 수 있게 됩니다.
+--   * 절반 이상이 "안 함"이면 과반 동의가 불가능하므로 결과가 그대로 확정됩니다.
 -- ---------------------------------------------------------------------------
 
-create or replace function public.agree_respin(p_code text, p_pid uuid, p_token uuid)
+create or replace function public.vote_respin(p_code text, p_pid uuid, p_token uuid, p_agree boolean)
 returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   r public.rooms := _enter(p_code, p_pid, p_token);
   v_agreed int;
+  v_declined int;
   v_total int;
 begin
   if r.phase <> 'spin' or r.spin_winner_index is null then
@@ -533,16 +549,25 @@ begin
   if r.respin_used then
     raise exception 'RESPIN_USED';
   end if;
+  if r.respin_closed then
+    raise exception 'RESPIN_CLOSED';
+  end if;
+  if p_agree is null then
+    raise exception 'BAD_CHOICE';
+  end if;
   -- 애니메이션(약 5초)이 끝나기 전에는 받지 않습니다.
   if clock_timestamp() < r.spin_started_at + interval '5 seconds' then
     raise exception 'TOO_EARLY';
   end if;
 
-  insert into respin_votes (participant_id, room_code) values (p_pid, p_code)
-  on conflict (participant_id) do nothing;
+  insert into respin_votes (participant_id, room_code, agree) values (p_pid, p_code, p_agree)
+  on conflict (participant_id) do update set agree = excluded.agree;
 
-  select count(*) into v_agreed from respin_votes where room_code = p_code;
+  select count(*) filter (where agree), count(*) filter (where not agree)
+  into v_agreed, v_declined
+  from respin_votes where room_code = p_code;
   select count(*) into v_total from participants where room_code = p_code;
+
   if v_agreed * 2 > v_total then
     update rooms set
       respin_used = true,
@@ -553,11 +578,20 @@ begin
       spin_started_at = null
     where code = p_code;
     delete from respin_votes where room_code = p_code;
+  elsif v_declined * 2 >= v_total then
+    update rooms set respin_closed = true where code = p_code;
   end if;
 
   perform _bump(p_code);
   return get_room(p_code, p_pid, p_token);
 end $$;
+
+-- 이전 버전 앱이 부르던 이름. 배포가 바뀌는 동안에도 동작하도록 남겨 둡니다.
+create or replace function public.agree_respin(p_code text, p_pid uuid, p_token uuid)
+returns jsonb
+language sql security definer set search_path = public as $$
+  select public.vote_respin(p_code, p_pid, p_token, true);
+$$;
 
 -- ---------------------------------------------------------------------------
 -- 권한: 공개 RPC 만 anon 에게 열어 둡니다
@@ -575,6 +609,7 @@ grant execute on function public.propose_menu(text, uuid, uuid, text) to anon, a
 grant execute on function public.cast_veto(text, uuid, uuid, uuid) to anon, authenticated;
 grant execute on function public.cast_vote(text, uuid, uuid, uuid, int) to anon, authenticated;
 grant execute on function public.spin_wheel(text, uuid, uuid) to anon, authenticated;
+grant execute on function public.vote_respin(text, uuid, uuid, boolean) to anon, authenticated;
 grant execute on function public.agree_respin(text, uuid, uuid) to anon, authenticated;
 
 -- ---------------------------------------------------------------------------

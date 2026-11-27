@@ -273,8 +273,9 @@ function SpinPanel({ state, stage, act }: { state: RoomState; stage: SpinStage; 
   }
 
   const winner = state.spin.segments[state.spin.winner_index]
-  const { agreed, needed } = state.respin
-  const hasAgreed = state.me?.respin_agreed ?? false
+  const { agreed, declined, needed, decline_needed: declineNeeded } = state.respin
+  const choice = state.me?.respin_choice ?? null
+  const vote = (agree: boolean) => act('vote_respin', { p_agree: agree }).catch(() => undefined)
 
   return (
     <VStack gap={3}>
@@ -294,16 +295,31 @@ function SpinPanel({ state, stage, act }: { state: RoomState; stage: SpinStage; 
         <Text justify="center" className="on-bg-text">
           재도전은 이미 썼어요. 맛있게 드세요!
         </Text>
+      ) : state.room.respin_closed ? (
+        <Text justify="center" className="on-bg-text pop-in">
+          재도전 없이 이대로 확정! 맛있게 드세요!
+        </Text>
       ) : (
-        <VStack gap={1} className="pop-in">
+        // 둘 중 하나를 고릅니다. 고른 쪽은 눌린 채로 두고, 결론이 나기 전에는 반대쪽으로 바꿀 수 있습니다.
+        <VStack gap={2} className="pop-in">
           <Button
-            label={hasAgreed ? `재도전에 동의했어요 (${agreed}/${needed}명)` : `재도전하자! (${agreed}/${needed}명 동의)`}
+            label={choice === 'agree' ? `재도전에 동의했어요 (${agreed}/${needed}명)` : `재도전하자! (${agreed}/${needed}명 동의)`}
             variant="secondary"
-            isDisabled={hasAgreed}
-            clickAction={() => act('agree_respin').catch(() => undefined)}
+            isDisabled={choice === 'agree'}
+            clickAction={() => vote(true)}
+          />
+          <Button
+            label={
+              choice === 'decline'
+                ? `재도전 안 하기로 했어요 (${declined}/${declineNeeded}명)`
+                : `재도전 안 함 (${declined}/${declineNeeded}명)`
+            }
+            variant="ghost"
+            isDisabled={choice === 'decline'}
+            clickAction={() => vote(false)}
           />
           <Text type="supporting" justify="center" className="on-bg-text">
-            과반이 동의하면 딱 한 번 다시 돌릴 수 있어요
+            과반이 동의하면 딱 한 번 다시 돌려요. 절반 이상이 안 한다고 하면 이대로 확정돼요.
           </Text>
         </VStack>
       )}

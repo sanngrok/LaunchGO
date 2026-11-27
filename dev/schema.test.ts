@@ -4,7 +4,15 @@ import assert from 'node:assert/strict'
 import { createLocalDb } from './localDb.ts'
 
 type State = {
-  room: { code: string; phase: string; host_id: string; version: number; spin_round: number; respin_used: boolean }
+  room: {
+    code: string
+    phase: string
+    host_id: string
+    version: number
+    spin_round: number
+    respin_used: boolean
+    respin_closed: boolean
+  }
   spin: null | {
     started_at: number
     winner_index: number
@@ -13,13 +21,13 @@ type State = {
   }
   participants: { id: string; nickname: string }[]
   options: { id: string; name: string; vetoed: boolean; votes: number }[]
-  respin: { agreed: number; needed: number }
+  respin: { agreed: number; declined: number; needed: number; decline_needed: number }
   me: null | {
     id: string
     proposals: string[]
     veto_option_id: string | null
     votes: Record<string, number>
-    respin_agreed: boolean
+    respin_choice: 'agree' | 'decline' | null
   }
 }
 type Member = { code: string; participant_id: string; token: string }
@@ -152,24 +160,57 @@ await step('룰렛: 방장만, 동시에 두 번 눌러도 결과는 하나', as
   state = first
 })
 
-await step('재도전: 애니메이션 중엔 불가, 과반 동의 시 한 번만', async () => {
-  await fails(call('agree_respin', as(b)), 'TOO_EARLY')
+await step('재도전: 애니메이션 중엔 불가, 선택을 바꿀 수 있고, 과반 동의 시 한 번만', async () => {
+  const agree = (m: Member) => call('vote_respin', { ...as(m), p_agree: true })
+  const decline = (m: Member) => call('vote_respin', { ...as(m), p_agree: false })
+  await fails(agree(b), 'TOO_EARLY')
   const wait = state.spin!.started_at + 5100 - Date.now()
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, wait)))
-  state = await call('agree_respin', as(b))
-  assert.equal(state.respin.needed, 2)
-  assert.equal(state.respin.agreed, 1)
+  // 3명 방: 동의 2명이면 재도전, "안 함" 2명이면 확정
+  state = await decline(b)
+  assert.deepEqual(state.respin, { agreed: 0, declined: 1, needed: 2, decline_needed: 2 })
+  assert.equal(state.me?.respin_choice, 'decline')
+  assert.equal(state.room.respin_closed, false)
+  state = await agree(b)
+  assert.deepEqual([state.respin.agreed, state.respin.declined], [1, 0], '선택을 바꾸면 표가 옮겨 감')
   assert.ok(state.spin, '과반 전에는 결과 유지')
-  state = await call('agree_respin', as(b))
+  state = await agree(b)
   assert.equal(state.respin.agreed, 1, '같은 사람이 두 번 동의해도 1표')
-  state = await call('agree_respin', as(c))
+  assert.equal((await call('get_room', as(c))).me?.respin_choice, null)
+  state = await agree(c)
   assert.equal(state.spin, null)
   assert.equal(state.room.respin_used, true)
   assert.equal(state.room.spin_round, 2)
   state = await call('spin_wheel', as(host))
   assert.ok(state.spin)
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, state.spin!.started_at + 5100 - Date.now())))
-  await fails(call('agree_respin', as(b)), 'RESPIN_USED')
+  await fails(agree(b), 'RESPIN_USED')
+  await fails(decline(b), 'RESPIN_USED')
+})
+
+await step('재도전 안 함: 절반 이상이 고르면 결과 확정, 이후 투표 불가', async () => {
+  // 4명 방: 동의 3명이면 재도전, "안 함" 2명이면 확정
+  const h = await call<Member>('create_room', { p_nickname: '하나' })
+  const members = [h]
+  for (const nickname of ['둘', '셋', '넷']) members.push(await call<Member>('join_room', { p_code: h.code, p_nickname: nickname }))
+  await call('advance_phase', { ...as(h), p_from: 'lobby' })
+  await call('propose_menu', { ...as(h), p_name: '우동' })
+  await call('propose_menu', { ...as(h), p_name: '카레' })
+  for (const from of ['propose', 'veto', 'vote']) await call('advance_phase', { ...as(h), p_from: from })
+  let s = await call('spin_wheel', as(h))
+  const spun = s.spin
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, s.spin!.started_at + 5100 - Date.now())))
+  s = await call('vote_respin', { ...as(members[1]), p_agree: true })
+  s = await call('vote_respin', { ...as(members[2]), p_agree: false })
+  assert.deepEqual(s.respin, { agreed: 1, declined: 1, needed: 3, decline_needed: 2 })
+  assert.equal(s.room.respin_closed, false)
+  s = await call('vote_respin', { ...as(members[3]), p_agree: false })
+  assert.equal(s.room.respin_closed, true)
+  assert.equal(s.room.respin_used, false)
+  assert.deepEqual(s.spin, spun, '확정되면 결과는 그대로')
+  await fails(call('vote_respin', { ...as(h), p_agree: true }), 'RESPIN_CLOSED')
+  // 이전 버전 앱이 부르던 이름도 같은 규칙을 따름
+  await fails(call('agree_respin', as(h)), 'RESPIN_CLOSED')
 })
 
 await step('당첨 확률이 칸 넓이(1 + 득표수)를 따름', async () => {

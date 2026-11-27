@@ -42,6 +42,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   NO_VOTE_TO_REMOVE: '거둘 표가 없어요.',
   NO_OPTIONS: '돌릴 메뉴가 없어요.',
   RESPIN_USED: '재도전은 한 번만 할 수 있어요.',
+  RESPIN_CLOSED: '재도전 없이 이대로 확정됐어요.',
   TOO_EARLY: '룰렛이 멈춘 뒤에 눌러 주세요.',
   NO_FREE_CODE: '지금은 방을 만들 수 없어요. 잠시 뒤에 다시 해 주세요.',
 }
