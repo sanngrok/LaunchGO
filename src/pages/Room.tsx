@@ -25,7 +25,7 @@ const PHASE_COPY: Record<Phase, { title: string; description: string; next: stri
   lobby: { title: '친구 모으기', description: '링크를 보내고 다 모이면 시작해요', next: '시작하기' },
   propose: { title: '메뉴 제안', description: '먹고 싶은 메뉴를 2개까지 넣어요', next: '거부권 쓰러 가기' },
   veto: { title: '거부권', description: '오늘은 절대 싫은 메뉴 하나를 지워요', next: '투표하러 가기' },
-  vote: { title: '투표', description: '3표를 나눠 주세요. 표만큼 칸이 넓어져요', next: '룰렛으로!' },
+  vote: { title: '투표', description: '2표를 나눠 주세요. 표만큼 칸이 넓어져요', next: '룰렛으로!' },
   spin: { title: '룰렛', description: '모두의 화면에서 같이 돌아가요', next: '돌리기!' },
 }
 

@@ -38,7 +38,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   ALREADY_VETOED: '이미 지워진 메뉴예요.',
   OPTION_NOT_FOUND: '없는 메뉴예요.',
   LAST_OPTION: '마지막 남은 메뉴는 지울 수 없어요.',
-  VOTE_LIMIT: '표를 다 썼어요. (3표)',
+  VOTE_LIMIT: '표를 다 썼어요. (2표)',
   NO_VOTE_TO_REMOVE: '거둘 표가 없어요.',
   NO_OPTIONS: '돌릴 메뉴가 없어요.',
   RESPIN_USED: '재도전은 한 번만 할 수 있어요.',

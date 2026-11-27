@@ -57,6 +57,6 @@ export type RoomState = {
 export type Membership = { code: string; participant_id: string; token: string }
 
 export const MAX_PROPOSALS = 2
-export const MAX_VOTES = 3
+export const MAX_VOTES = 2
 export const NICKNAME_MAX = 10
 export const MENU_NAME_MAX = 12

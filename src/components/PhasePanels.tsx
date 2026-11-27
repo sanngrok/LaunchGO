@@ -180,7 +180,7 @@ export function VetoPanel({ state, act }: { state: RoomState; act: Act }) {
   )
 }
 
-/** 4단계: 투표. 3표를 나눠 주고, 받은 표만큼 룰렛 칸이 넓어집니다. */
+/** 4단계: 투표. 2표를 나눠 주고, 받은 표만큼 룰렛 칸이 넓어집니다. */
 export function VotePanel({ state, act }: { state: RoomState; act: Act }) {
   const myVotes = state.me?.votes ?? {}
   const used = Object.values(myVotes).reduce((sum, count) => sum + count, 0)

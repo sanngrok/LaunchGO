@@ -124,17 +124,17 @@ await step('거부권: 1인 1장, 이미 지워진 후보는 못 지움', async 
   assert.equal(state.me?.veto_option_id, null)
 })
 
-await step('투표: 1인 3표, 거둘 수 있음, 지워진 후보엔 못 줌', async () => {
+await step('투표: 1인 2표, 거둘 수 있음, 지워진 후보엔 못 줌', async () => {
   await call('advance_phase', { ...as(host), p_from: 'veto' })
   await fails(call('cast_vote', { ...as(b), p_option_id: optionIds['마라탕'], p_delta: 1 }), 'OPTION_NOT_FOUND')
-  for (let i = 0; i < 3; i += 1) await call('cast_vote', { ...as(b), p_option_id: optionIds['쌀국수'], p_delta: 1 })
+  for (let i = 0; i < 2; i += 1) await call('cast_vote', { ...as(b), p_option_id: optionIds['쌀국수'], p_delta: 1 })
   await fails(call('cast_vote', { ...as(b), p_option_id: optionIds['돈까스'], p_delta: 1 }), 'VOTE_LIMIT')
   await call('cast_vote', { ...as(b), p_option_id: optionIds['쌀국수'], p_delta: -1 })
   await call('cast_vote', { ...as(b), p_option_id: optionIds['돈까스'], p_delta: 1 })
   await fails(call('cast_vote', { ...as(host), p_option_id: optionIds['돈까스'], p_delta: -1 }), 'NO_VOTE_TO_REMOVE')
   state = await call('cast_vote', { ...as(host), p_option_id: optionIds['김치찌개'], p_delta: 1 })
   const votes = Object.fromEntries(state.options.map((o) => [o.name, o.votes]))
-  assert.deepEqual(votes, { 김치찌개: 1, 돈까스: 1, 쌀국수: 2, 마라탕: 0 })
+  assert.deepEqual(votes, { 김치찌개: 1, 돈까스: 1, 쌀국수: 1, 마라탕: 0 })
   assert.deepEqual(state.me?.votes, { [optionIds['김치찌개']]: 1 })
 })
 
@@ -150,7 +150,7 @@ await step('룰렛: 방장만, 동시에 두 번 눌러도 결과는 하나', as
     [
       ['김치찌개', 2],
       ['돈까스', 2],
-      ['쌀국수', 3],
+      ['쌀국수', 2],
     ],
   )
   assert.ok(first.spin.winner_index >= 0 && first.spin.winner_index < 3)
@@ -228,7 +228,7 @@ await step('당첨 확률이 칸 넓이(1 + 득표수)를 따름', async () => {
     const [ga, na, da] = s.options.map((o) => o.id)
     await call('cast_vote', { ...as(room), p_option_id: ga, p_delta: 1 })
     await call('cast_vote', { ...as(room), p_option_id: na, p_delta: 1 })
-    await call('cast_vote', { ...as(room), p_option_id: da, p_delta: 1 })
+    await call('cast_vote', { ...as(friend), p_option_id: da, p_delta: 1 })
     await call('cast_vote', { ...as(friend), p_option_id: da, p_delta: 1 })
     await call('advance_phase', { ...as(room), p_from: 'vote' })
     const spun = await call('spin_wheel', as(room))

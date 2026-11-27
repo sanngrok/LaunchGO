@@ -421,7 +421,7 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
--- 투표: 1인당 3표를 나눠 줍니다. p_delta 는 +1(주기) 또는 -1(거두기)
+-- 투표: 1인당 2표를 나눠 줍니다. p_delta 는 +1(주기) 또는 -1(거두기)
 -- ---------------------------------------------------------------------------
 
 create or replace function public.cast_vote(p_code text, p_pid uuid, p_token uuid, p_option_id uuid, p_delta int)
@@ -441,7 +441,7 @@ begin
   end if;
 
   if p_delta = 1 then
-    if coalesce((select sum(count) from votes where participant_id = p_pid), 0) >= 3 then
+    if coalesce((select sum(count) from votes where participant_id = p_pid), 0) >= 2 then
       raise exception 'VOTE_LIMIT';
     end if;
     insert into votes (participant_id, option_id, room_code, count) values (p_pid, p_option_id, p_code, 1)
