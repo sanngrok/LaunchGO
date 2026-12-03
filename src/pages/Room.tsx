@@ -1,3 +1,4 @@
+import { AlertDialog } from '@astryxdesign/core/AlertDialog'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
@@ -28,6 +29,12 @@ const PHASE_COPY: Record<Phase, { title: string; description: string; next: stri
   vote: { title: '투표', description: '2표를 나눠 주세요. 표만큼 칸이 넓어져요', next: '룰렛으로!' },
   spin: { title: '룰렛', description: '모두의 화면에서 같이 돌아가요', next: '돌리기!' },
 }
+
+const PARTICIPATION_LABEL = {
+  propose: '메뉴 제안 참여',
+  veto: '거부권 선택 완료',
+  vote: '투표 완료',
+} as const
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -136,7 +143,12 @@ function GameScreen({ room, state }: { room: RoomHandle; state: RoomState }) {
   const isHost = state.me?.id === state.room.host_id
   const hostName = state.participants.find((participant) => participant.id === state.room.host_id)?.nickname ?? '방장'
   const stage = useSpinStage(state.spin, room.serverNow)
+  // 모션을 줄인 화면에서도 전체 회전이 끝난 뒤 새 게임을 시작할 수 있어요.
+  const canStartNewGame = useSpinStage(isHost ? state.spin : null, room.serverNow, 5000) === 'revealed'
   const copy = PHASE_COPY[phase]
+  const participationLabel = phase === 'propose' || phase === 'veto' || phase === 'vote'
+    ? PARTICIPATION_LABEL[phase]
+    : null
 
   /** 실패하면 토스트로 알려 주는 act */
   const act: Act = async (fn, args) => {
@@ -199,6 +211,11 @@ function GameScreen({ room, state }: { room: RoomHandle; state: RoomState }) {
       </VStack>
 
       <PhaseHeader title={copy.title} description={copy.description} />
+      {participationLabel && typeof state.participation_count === 'number' && (
+        <Text role="status" justify="center" className="waiting-pill">
+          {state.participants.length}명 중 {state.participation_count}명 {participationLabel}
+        </Text>
+      )}
 
       {phase !== 'lobby' && (
         <RouletteWheel
@@ -213,7 +230,7 @@ function GameScreen({ room, state }: { room: RoomHandle; state: RoomState }) {
       {phase === 'propose' && <ProposePanel state={state} act={act} />}
       {phase === 'veto' && <VetoPanel state={state} act={act} />}
       {phase === 'vote' && <VotePanel state={state} act={act} />}
-      {phase === 'spin' && <SpinPanel state={state} stage={stage} act={act} />}
+      {phase === 'spin' && <SpinPanel state={state} stage={stage} act={act} canStartNewGame={canStartNewGame} />}
 
       {/* 화면 아래에 붙는 메인 버튼. 단계 전환과 돌리기는 방장만 합니다. */}
       {!(phase === 'spin' && stage !== 'waiting') && (
@@ -255,7 +272,15 @@ function GameScreen({ room, state }: { room: RoomHandle; state: RoomState }) {
 }
 
 /** 5단계: 룰렛과 결과. 재도전은 과반이 동의할 때 딱 한 번. */
-function SpinPanel({ state, stage, act }: { state: RoomState; stage: SpinStage; act: Act }) {
+function SpinPanel({ state, stage, act, canStartNewGame }: {
+  state: RoomState
+  stage: SpinStage
+  act: Act
+  canStartNewGame: boolean
+}) {
+  const [isNewGameOpen, setIsNewGameOpen] = useState(false)
+  const [isStarting, setIsStarting] = useState(false)
+
   if (stage === 'waiting') {
     return state.room.respin_used ? (
       <Text justify="center" className="on-bg-text pop-in">
@@ -276,6 +301,16 @@ function SpinPanel({ state, stage, act }: { state: RoomState; stage: SpinStage; 
   const { agreed, declined, needed, decline_needed: declineNeeded } = state.respin
   const choice = state.me?.respin_choice ?? null
   const vote = (agree: boolean) => act('vote_respin', { p_agree: agree }).catch(() => undefined)
+
+  const startNewGame = async () => {
+    setIsStarting(true)
+    try {
+      await act('start_new_game', { p_spin_round: state.room.spin_round })
+      setIsNewGameOpen(false)
+    } finally {
+      setIsStarting(false)
+    }
+  }
 
   return (
     <VStack gap={3}>
@@ -322,6 +357,21 @@ function SpinPanel({ state, stage, act }: { state: RoomState; stage: SpinStage; 
             과반이 동의하면 딱 한 번 다시 돌려요. 절반 이상이 안 한다고 하면 이대로 확정돼요.
           </Text>
         </VStack>
+      )}
+      {canStartNewGame && state.participation_count === null && (
+        <>
+          <Button label="같은 멤버로 새 게임" variant="ghost" onClick={() => setIsNewGameOpen(true)} />
+          <AlertDialog
+            isOpen={isNewGameOpen}
+            onOpenChange={setIsNewGameOpen}
+            title="같은 멤버로 새 게임을 시작할까요?"
+            description="방 링크와 닉네임은 그대로예요. 현재 결과와 후보를 지우고 메뉴 제안부터 다시 시작해요."
+            actionLabel="새 게임 시작"
+            cancelLabel="취소"
+            onAction={() => void startNewGame().catch(() => undefined)}
+            isActionLoading={isStarting}
+          />
+        </>
       )}
     </VStack>
   )

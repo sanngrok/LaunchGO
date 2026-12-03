@@ -64,7 +64,7 @@ create table if not exists public.proposals (
 
 create table if not exists public.vetoes (
   participant_id uuid primary key references public.participants (id) on delete cascade,
-  option_id      uuid not null references public.options (id) on delete cascade,
+  option_id      uuid references public.options (id) on delete cascade, -- null: 이번엔 패스
   room_code      text not null references public.rooms (code) on delete cascade
 );
 
@@ -83,6 +83,7 @@ create table if not exists public.respin_votes (
 );
 
 -- 이미 만들어 둔 DB 에 나중에 추가된 열 (다시 실행해도 안전)
+alter table public.vetoes alter column option_id drop not null;
 alter table public.rooms add column if not exists respin_closed boolean not null default false;
 alter table public.respin_votes add column if not exists agree boolean not null default true;
 
@@ -162,7 +163,7 @@ end $$;
 
 create or replace function public.get_room(p_code text, p_pid uuid default null, p_token uuid default null)
 returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql stable security definer set search_path = public as $$
 declare
   r public.rooms;
   v_is_member boolean := false;
@@ -191,6 +192,7 @@ begin
         select jsonb_agg(option_id) from proposals where participant_id = p_pid
       ), '[]'::jsonb),
       'veto_option_id', (select option_id from vetoes where participant_id = p_pid),
+      'veto_passed', exists (select 1 from vetoes where participant_id = p_pid and option_id is null),
       'votes', coalesce((
         select jsonb_object_agg(option_id, count) from votes where participant_id = p_pid
       ), '{}'::jsonb),
@@ -230,6 +232,17 @@ begin
       ) order by o.created_at, o.id)
       from options o where o.room_code = p_code
     ), '[]'::jsonb),
+    'participation_count', case r.phase
+      when 'propose' then (select count(distinct participant_id) from proposals where room_code = p_code)
+      when 'veto' then (select count(*) from vetoes where room_code = p_code)
+      when 'vote' then (
+        select count(*) from (
+          select participant_id from votes where room_code = p_code
+          group by participant_id having sum(count) >= 2
+        ) completed
+      )
+      else null
+    end,
     'respin', jsonb_build_object(
       'agreed', (select count(*) from respin_votes where room_code = p_code and agree),
       'declined', (select count(*) from respin_votes where room_code = p_code and not agree),
@@ -386,7 +399,7 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
--- 거부권: 1인당 1장, 후보 하나를 지웁니다 (마지막 한 개는 못 지움)
+-- 거부권: 후보 하나를 지우거나 패스합니다 (p_option_id = null).
 -- ---------------------------------------------------------------------------
 
 create or replace function public.cast_veto(p_code text, p_pid uuid, p_token uuid, p_option_id uuid)
@@ -402,19 +415,21 @@ begin
   if exists (select 1 from vetoes where participant_id = p_pid) then
     raise exception 'VETO_USED';
   end if;
-  select vetoed into v_vetoed from options where id = p_option_id and room_code = p_code;
-  if not found then
-    raise exception 'OPTION_NOT_FOUND';
-  end if;
-  if v_vetoed then
-    raise exception 'ALREADY_VETOED';
-  end if;
-  if (select count(*) from options where room_code = p_code and not vetoed) <= 1 then
-    raise exception 'LAST_OPTION';
+  if p_option_id is not null then
+    select vetoed into v_vetoed from options where id = p_option_id and room_code = p_code;
+    if not found then
+      raise exception 'OPTION_NOT_FOUND';
+    end if;
+    if v_vetoed then
+      raise exception 'ALREADY_VETOED';
+    end if;
+    if (select count(*) from options where room_code = p_code and not vetoed) <= 1 then
+      raise exception 'LAST_OPTION';
+    end if;
+    update options set vetoed = true where id = p_option_id;
   end if;
 
   insert into vetoes (participant_id, option_id, room_code) values (p_pid, p_option_id, p_code);
-  update options set vetoed = true where id = p_option_id;
 
   perform _bump(p_code);
   return get_room(p_code, p_pid, p_token);
@@ -594,6 +609,50 @@ language sql security definer set search_path = public as $$
 $$;
 
 -- ---------------------------------------------------------------------------
+-- 새 게임: 방장과 참가자를 유지하고 메뉴 제안부터 다시 시작합니다.
+-- ---------------------------------------------------------------------------
+
+create or replace function public.start_new_game(p_code text, p_pid uuid, p_token uuid, p_spin_round int)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  r public.rooms := _enter(p_code, p_pid, p_token);
+begin
+  if r.host_id is distinct from p_pid then
+    raise exception 'NOT_HOST';
+  end if;
+  -- 이전 결과 화면에서 보낸 요청은 새 게임에 적용하지 않습니다.
+  if r.spin_round is distinct from p_spin_round then
+    return get_room(p_code, p_pid, p_token);
+  end if;
+  if r.phase <> 'spin' or r.spin_winner_index is null then
+    raise exception 'WRONG_PHASE';
+  end if;
+  if clock_timestamp() < r.spin_started_at + interval '5 seconds' then
+    raise exception 'TOO_EARLY';
+  end if;
+
+  delete from respin_votes where room_code = p_code;
+  delete from vetoes where room_code = p_code;
+  -- 제안과 득표는 options 외래 키의 cascade로 함께 지워집니다.
+  delete from options where room_code = p_code;
+
+  update rooms set
+    phase = 'propose',
+    spin_round = spin_round + 1,
+    spin_started_at = null,
+    spin_winner_index = null,
+    spin_offset = null,
+    spin_segments = null,
+    respin_used = false,
+    respin_closed = false
+  where code = p_code;
+
+  perform _bump(p_code);
+  return get_room(p_code, p_pid, p_token);
+end $$;
+
+-- ---------------------------------------------------------------------------
 -- 권한: 공개 RPC 만 anon 에게 열어 둡니다
 -- ---------------------------------------------------------------------------
 
@@ -611,6 +670,7 @@ grant execute on function public.cast_vote(text, uuid, uuid, uuid, int) to anon,
 grant execute on function public.spin_wheel(text, uuid, uuid) to anon, authenticated;
 grant execute on function public.vote_respin(text, uuid, uuid, boolean) to anon, authenticated;
 grant execute on function public.agree_respin(text, uuid, uuid) to anon, authenticated;
+grant execute on function public.start_new_game(text, uuid, uuid, int) to anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Realtime: rooms 테이블의 변경을 구독할 수 있게 publication 에 추가

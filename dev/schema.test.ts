@@ -21,11 +21,13 @@ type State = {
   }
   participants: { id: string; nickname: string }[]
   options: { id: string; name: string; vetoed: boolean; votes: number }[]
+  participation_count: number | null
   respin: { agreed: number; declined: number; needed: number; decline_needed: number }
   me: null | {
     id: string
     proposals: string[]
     veto_option_id: string | null
+    veto_passed: boolean
     votes: Record<string, number>
     respin_choice: 'agree' | 'decline' | null
   }
@@ -101,6 +103,7 @@ await step('메뉴 제안: 1인 2개, 같은 메뉴는 합침, 제안자는 본�
   state = await call('propose_menu', { ...as(b), p_name: '쌀국수' })
   assert.deepEqual(state.options.map((o) => o.name), ['김치찌개', '돈까스', '쌀국수'])
   assert.equal(state.me?.proposals.length, 2)
+  assert.equal(state.participation_count, 2)
   assert.ok(!JSON.stringify(state.options).includes(b.participant_id))
   optionIds = Object.fromEntries(state.options.map((o) => [o.name, o.id]))
 })
@@ -110,6 +113,7 @@ await step('중간 입장: 진행 중인 단계에 바로 합류', async () => {
   state = await call('propose_menu', { ...as(c), p_name: '마라탕' })
   assert.equal(state.room.phase, 'propose')
   assert.equal(state.options.length, 4)
+  assert.equal(state.participation_count, 3)
   optionIds['마라탕'] = state.options[3].id
 })
 
@@ -122,14 +126,23 @@ await step('거부권: 1인 1장, 이미 지워진 후보는 못 지움', async 
   state = await call('get_room', as(b))
   assert.equal(state.options.find((o) => o.name === '마라탕')?.vetoed, true)
   assert.equal(state.me?.veto_option_id, null)
+  assert.equal(state.participation_count, 1)
+  state = await call('cast_veto', { ...as(b), p_option_id: null })
+  assert.equal(state.me?.veto_passed, true)
+  assert.equal(state.participation_count, 2)
+  assert.equal(state.options.filter((option) => option.vetoed).length, 1)
+  await fails(call('cast_veto', { ...as(b), p_option_id: optionIds['돈까스'] }), 'VETO_USED')
+  assert.equal((await call('get_room', as(c))).me?.veto_passed, false)
 })
 
 await step('투표: 1인 2표, 거둘 수 있음, 지워진 후보엔 못 줌', async () => {
   await call('advance_phase', { ...as(host), p_from: 'veto' })
   await fails(call('cast_vote', { ...as(b), p_option_id: optionIds['마라탕'], p_delta: 1 }), 'OPTION_NOT_FOUND')
-  for (let i = 0; i < 2; i += 1) await call('cast_vote', { ...as(b), p_option_id: optionIds['쌀국수'], p_delta: 1 })
+  const voteForSoup = (p_delta: number) => call('cast_vote', { ...as(b), p_option_id: optionIds['쌀국수'], p_delta })
+  assert.equal((await voteForSoup(1)).participation_count, 0)
+  assert.equal((await voteForSoup(1)).participation_count, 1)
   await fails(call('cast_vote', { ...as(b), p_option_id: optionIds['돈까스'], p_delta: 1 }), 'VOTE_LIMIT')
-  await call('cast_vote', { ...as(b), p_option_id: optionIds['쌀국수'], p_delta: -1 })
+  assert.equal((await voteForSoup(-1)).participation_count, 0)
   await call('cast_vote', { ...as(b), p_option_id: optionIds['돈까스'], p_delta: 1 })
   await fails(call('cast_vote', { ...as(host), p_option_id: optionIds['돈까스'], p_delta: -1 }), 'NO_VOTE_TO_REMOVE')
   state = await call('cast_vote', { ...as(host), p_option_id: optionIds['김치찌개'], p_delta: 1 })
@@ -157,6 +170,7 @@ await step('룰렛: 방장만, 동시에 두 번 눌러도 결과는 하나', as
   assert.ok(first.spin.offset >= 0.2 && first.spin.offset <= 0.8)
   const seenByB = await call('get_room', as(b))
   assert.deepEqual(seenByB.spin, first.spin)
+  await fails(call('start_new_game', { ...as(host), p_spin_round: first.room.spin_round }), 'TOO_EARLY')
   state = first
 })
 
@@ -186,6 +200,36 @@ await step('재도전: 애니메이션 중엔 불가, 선택을 바꿀 수 있�
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, state.spin!.started_at + 5100 - Date.now())))
   await fails(agree(b), 'RESPIN_USED')
   await fails(decline(b), 'RESPIN_USED')
+})
+
+await step('같은 방에서 새 게임: 방장만 시작하고 기존 참가자는 유지', async () => {
+  const previous = state
+  const restart = (member: Member) => call('start_new_game', { ...as(member), p_spin_round: previous.room.spin_round })
+  await fails(restart(b), 'NOT_HOST')
+  const [fresh, duplicate] = await Promise.all([restart(host), restart(host)])
+  assert.equal(duplicate.room.version, fresh.room.version)
+  assert.equal(fresh.room.version, previous.room.version + 1)
+  assert.equal(fresh.room.code, host.code)
+  assert.equal(fresh.room.host_id, host.participant_id)
+  assert.deepEqual(fresh.participants, previous.participants)
+  assert.equal(fresh.room.phase, 'propose')
+  assert.equal(fresh.room.respin_used, false)
+  assert.equal(fresh.room.respin_closed, false)
+  assert.equal(fresh.spin, null)
+  assert.deepEqual(fresh.options, [])
+  assert.equal(fresh.participation_count, 0)
+  const friend = await call('get_room', as(b))
+  assert.deepEqual(friend.me, {
+    id: b.participant_id,
+    proposals: [],
+    veto_option_id: null,
+    veto_passed: false,
+    votes: {},
+    respin_choice: null,
+  })
+  const proposal = await call('propose_menu', { ...as(b), p_name: '새 메뉴' })
+  assert.equal(proposal.participation_count, 1)
+  assert.deepEqual((await restart(host)).options, proposal.options)
 })
 
 await step('재도전 안 함: 절반 이상이 고르면 결과 확정, 이후 투표 불가', async () => {

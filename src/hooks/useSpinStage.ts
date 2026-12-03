@@ -12,19 +12,20 @@ export function prefersReducedMotion(): boolean {
 }
 
 /** 이 기기에서 결과가 공개되는 서버 시각 */
-export function revealTime(spin: Spin): number {
+export function revealTime(spin: Spin, minimumDelay = 0): number {
   // 모션을 줄인 화면은 회전 없이 바로 결과로 넘어갑니다.
-  return spin.started_at + (prefersReducedMotion() ? 0 : SPIN_DURATION_MS) + REVEAL_DELAY_MS
+  const duration = prefersReducedMotion() ? 0 : SPIN_DURATION_MS
+  return spin.started_at + Math.max(minimumDelay, duration + REVEAL_DELAY_MS)
 }
 
-export function useSpinStage(spin: Spin | null, serverNow: () => number): SpinStage {
+export function useSpinStage(spin: Spin | null, serverNow: () => number, minimumDelay = 0): SpinStage {
   // 타이머가 울리면 "이 결과는 공개됐다"고 적어 두고 다시 그립니다.
   const [revealedKey, setRevealedKey] = useState('')
-  const key = spin ? `${spin.round}:${spin.started_at}` : ''
+  const key = spin ? `${spin.round}:${spin.started_at}:${minimumDelay}` : ''
 
   useEffect(() => {
     if (!spin) return
-    const timer = window.setTimeout(() => setRevealedKey(key), Math.max(0, revealTime(spin) - serverNow()) + 20)
+    const timer = window.setTimeout(() => setRevealedKey(key), Math.max(0, revealTime(spin, minimumDelay) - serverNow()) + 20)
     return () => window.clearTimeout(timer)
     // key 가 spin 의 내용을 대표합니다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -32,5 +33,5 @@ export function useSpinStage(spin: Spin | null, serverNow: () => number): SpinSt
 
   if (!spin) return 'waiting'
   // 이미 끝난 결과(새로고침, 늦게 입장)는 타이머를 기다리지 않고 바로 공개합니다.
-  return revealedKey === key || serverNow() >= revealTime(spin) ? 'revealed' : 'spinning'
+  return revealedKey === key || serverNow() >= revealTime(spin, minimumDelay) ? 'revealed' : 'spinning'
 }

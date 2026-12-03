@@ -34,7 +34,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   PROPOSAL_LIMIT: '메뉴는 2개까지만 넣을 수 있어요.',
   ALREADY_PROPOSED: '이미 넣은 메뉴예요.',
   TOO_MANY_OPTIONS: '후보가 너무 많아요. (최대 24개)',
-  VETO_USED: '거부권은 이미 썼어요.',
+  VETO_USED: '거부권 선택을 이미 마쳤어요.',
   ALREADY_VETOED: '이미 지워진 메뉴예요.',
   OPTION_NOT_FOUND: '없는 메뉴예요.',
   LAST_OPTION: '마지막 남은 메뉴는 지울 수 없어요.',

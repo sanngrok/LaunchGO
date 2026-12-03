@@ -27,6 +27,9 @@
 
 단계 전환과 돌리기는 방장만 합니다. 중간에 들어온 사람은 진행 중인 단계에 바로 합류합니다.
 
+- 메뉴 제안, 거부권, 투표 단계에서 전체 참가자 중 몇 명이 참여했는지 실시간으로 보여 줍니다. 메뉴를 하나 이상 제안하면 참여로, 거부권을 쓰거나 **이번엔 패스**를 누르면 선택 완료로, 두 표를 모두 쓰면 투표 완료로 셉니다.
+- 결과 화면에서 방장은 **같은 멤버로 새 게임**을 시작할 수 있습니다. 방 링크와 닉네임은 유지되고, 후보와 표, 거부권, 재도전 기록을 초기화한 뒤 메뉴 제안부터 시작합니다.
+
 ## 로컬에서 실행
 
 ```bash
@@ -64,7 +67,7 @@ npm run dev
 | 테이블 | `participants`, `participant_secrets` | 참가자와 본인 확인용 비밀 토큰 |
 | 테이블 | `options`, `proposals` | 메뉴 후보와 "누가 제안했는지" |
 | 테이블 | `vetoes`, `votes`, `respin_votes` | 거부권, 투표, 재도전 찬반 |
-| 함수(RPC) | `create_room`, `join_room`, `get_room`, `advance_phase`, `propose_menu`, `cast_veto`, `cast_vote`, `spin_wheel`, `vote_respin` | 앱이 부르는 전부 |
+| 함수(RPC) | `create_room`, `join_room`, `get_room`, `advance_phase`, `propose_menu`, `cast_veto`, `cast_vote`, `spin_wheel`, `vote_respin`, `start_new_game` | 앱이 부르는 전부 |
 
 보안 구조: 모든 테이블에 RLS가 켜져 있고 브라우저는 테이블을 직접 쓰지 못합니다. 읽기는 `rooms` 만 허용하고(Realtime 알림용), 나머지는 전부 위 함수로만 다룹니다. 그래서 "누가 어떤 메뉴를 냈는지 / 누가 지웠는지 / 누가 몇 표 줬는지"는 본인 것만 받아 볼 수 있습니다.
 

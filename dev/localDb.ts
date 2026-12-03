@@ -17,6 +17,7 @@ export const RPC_ARGS: Record<string, readonly string[]> = {
   cast_veto: ['p_code', 'p_pid', 'p_token', 'p_option_id'],
   cast_vote: ['p_code', 'p_pid', 'p_token', 'p_option_id', 'p_delta'],
   spin_wheel: ['p_code', 'p_pid', 'p_token'],
+  start_new_game: ['p_code', 'p_pid', 'p_token', 'p_spin_round'],
   vote_respin: ['p_code', 'p_pid', 'p_token', 'p_agree'],
   agree_respin: ['p_code', 'p_pid', 'p_token'], // 이전 버전 앱이 부르던 이름
 }

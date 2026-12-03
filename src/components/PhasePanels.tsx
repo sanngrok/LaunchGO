@@ -126,7 +126,9 @@ export function VetoPanel({ state, act }: { state: RoomState; act: Act }) {
   const [isSending, setIsSending] = useState(false)
   const hasUsed = Boolean(state.me?.veto_option_id)
   const remaining = state.options.filter((option) => !option.vetoed).length
-  const canVeto = !hasUsed && remaining > 1
+  const hasPassed = state.me?.veto_passed === true
+  const canDecide = typeof state.participation_count === 'number' && !hasUsed && !hasPassed
+  const canVeto = !hasUsed && !hasPassed && remaining > 1
 
   const confirm = async () => {
     if (!target) return
@@ -143,11 +145,13 @@ export function VetoPanel({ state, act }: { state: RoomState; act: Act }) {
     <Card className="pop-in">
       <VStack gap={2}>
         <Text type="label">
-          {hasUsed
-            ? '거부권을 썼어요. 다른 사람들을 기다려요.'
-            : remaining > 1
-              ? '거부권 1장 남음. 안 써도 괜찮아요.'
-              : '후보가 하나만 남아서 더 지울 수 없어요.'}
+          {hasPassed
+            ? '이번 거부권은 패스했어요.'
+            : hasUsed
+              ? '거부권을 썼어요. 다른 사람들을 기다려요.'
+              : remaining > 1
+                ? '거부권 1장 남음. 안 써도 괜찮아요.'
+                : '후보가 하나만 남아서 더 지울 수 없어요.'}
         </Text>
         {state.options.map((option) => (
           <HStack key={option.id} gap={2} vAlign="center" className="menu-row">
@@ -165,6 +169,13 @@ export function VetoPanel({ state, act }: { state: RoomState; act: Act }) {
             )}
           </HStack>
         ))}
+        {canDecide && (
+          <Button
+            label="이번엔 패스"
+            variant="ghost"
+            clickAction={() => act('cast_veto', { p_option_id: null })}
+          />
+        )}
       </VStack>
       <AlertDialog
         isOpen={target !== null}

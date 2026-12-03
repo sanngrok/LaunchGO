@@ -27,6 +27,7 @@ export type Me = {
   /** 내가 제안한 후보 id (최대 2개) */
   proposals: string[]
   veto_option_id: string | null
+  veto_passed: boolean
   /** 후보 id → 내가 준 표 수 */
   votes: Record<string, number>
   /** 재도전 투표에서 내가 고른 것. 아직 안 골랐으면 null */
@@ -48,6 +49,7 @@ export type RoomState = {
   spin: Spin | null
   participants: Participant[]
   options: MenuOption[]
+  participation_count: number | null
   /** needed: 재도전에 필요한 동의 수(과반) / decline_needed: 확정에 필요한 "안 함" 수(절반 이상) */
   respin: { agreed: number; declined: number; needed: number; decline_needed: number }
   /** 이 방의 참가자가 아니면 null */
